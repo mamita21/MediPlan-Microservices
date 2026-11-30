@@ -1,5 +1,5 @@
 # Étape 1 : compilation avec le wrapper Gradle
-FROM eclipse-temurin:21-jdk AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build
 WORKDIR /app
 COPY . .
 # Corrige les fins de ligne Windows et rend gradlew exécutable

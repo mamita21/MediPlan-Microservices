@@ -1,6 +1,6 @@
 
 # Étape 1 : compiler l'application avec Gradle et Java 21
-FROM eclipse-temurin:21-jdk AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build
 
 WORKDIR /app
 

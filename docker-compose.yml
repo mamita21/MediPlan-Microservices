@@ -1,0 +1,21 @@
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: mediplan-postgres-db
+    environment:
+      POSTGRES_DB: mediplan_doctors
+      POSTGRES_USER: mediplan
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Définir DB_PASSWORD avant de démarrer PostgreSQL}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mediplan -d mediplan_doctors"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

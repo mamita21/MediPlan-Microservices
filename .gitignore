@@ -1,2 +1,6 @@
 
 /appointment-service/multiarch-build/
+
+.env
+
+/mediplan_doctors_backup.sql

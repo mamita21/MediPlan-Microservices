@@ -20,6 +20,20 @@ spec:
     spec:
       containers:
         - name: mediplan-doctor
-          image: mamita21/mediplan-doctor:1
+          image: mamita21/mediplan-doctor:2.0
+          imagePullPolicy: Always
           ports:
             - containerPort: 8081
+
+          env:
+            - name: DB_URL
+              value: "jdbc:postgresql://postgres-service:5432/mediplan_doctors"
+
+            - name: DB_USERNAME
+              value: "mediplan"
+
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: password

@@ -2,6 +2,7 @@ package com.mediplan.appointment;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.ResourceAccessException;
 
 @RestController
 public class AppointmentController {
@@ -20,11 +22,10 @@ public class AppointmentController {
     // Stockage en mémoire pour l'instant (PostgreSQL viendra plus tard)
     private final Map<Long, Appointment> appointments = new ConcurrentSkipListMap<>();
     private final AtomicLong idCounter = new AtomicLong();
+    private final DoctorClient doctorClient;
 
-    public AppointmentController() {
-        // Données d'exemple pour tester tout de suite
-        save(new Appointment(null, "Alice Martin", "Dr Dupont", "2026-12-01T09:30"));
-        save(new Appointment(null, "Moussa Ba", "Dr Ndiaye", "2026-12-02T14:00"));
+    public AppointmentController(DoctorClient doctorClient) {
+        this.doctorClient = doctorClient;
     }
 
     @GetMapping("/")
@@ -47,8 +48,30 @@ public class AppointmentController {
     }
 
     @PostMapping("/appointments")
-    public ResponseEntity<Appointment> create(@RequestBody Appointment request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(save(request));
+    public ResponseEntity<?> create(@RequestBody Appointment request) {
+       if (request.doctorId() == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "doctorId est obligatoire"));
+        }
+
+        // Appel à doctor-service pour vérifier que le médecin existe
+        Optional<Doctor> doctor;
+        try {
+            doctor = doctorClient.findDoctor(request.doctorId());
+        } catch (ResourceAccessException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "doctor-service est indisponible"));
+        }
+
+        if (doctor.isEmpty()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Médecin introuvable : id " + request.doctorId()));
+        }
+
+        Appointment saved = new Appointment(idCounter.incrementAndGet(),
+                request.patientName(), request.doctorId(), doctor.get().nom(), request.dateTime());
+        appointments.put(saved.id(), saved);
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
     @DeleteMapping("/appointments/{id}")
@@ -57,12 +80,5 @@ public class AppointmentController {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.noContent().build();
-    }
-
-    private Appointment save(Appointment a) {
-        Appointment saved = new Appointment(idCounter.incrementAndGet(),
-                a.patientName(), a.doctorName(), a.dateTime());
-        appointments.put(saved.id(), saved);
-        return saved;
     }
 }

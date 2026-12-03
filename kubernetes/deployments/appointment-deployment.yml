@@ -16,6 +16,10 @@ spec:
     spec:
       containers:
         - name: appointment-service
-          image: diall151/appointment-service:1.0
+          image: diall151/appointment-service:1.1
           ports:
             - containerPort: 8080
+          env:
+            - name: DOCTOR_SERVICE_URL
+              value: "http://doctor-service:8081"
+              

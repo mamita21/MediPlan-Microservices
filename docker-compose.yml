@@ -19,3 +19,4 @@ services:
 
 volumes:
   postgres_data:
+    name: ${POSTGRES_VOLUME:-mediplan-doctors-db-data}

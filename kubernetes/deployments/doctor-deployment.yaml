@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: mediplan-doctor
-          image: mamita21/mediplan-doctor:2.0
+          image: mamita21/mediplan-doctor:2.1
           imagePullPolicy: Always
           ports:
             - containerPort: 8081

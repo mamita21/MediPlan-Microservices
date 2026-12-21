@@ -11,26 +11,31 @@ L'objectif principal est de mettre en œuvre une architecture microservices comp
 ## Architecture
 
 ```text
-                        Client (navigateur, curl)
-                                  │
-                                  ▼
-                   ┌──────────────────────────────┐
-                   │  Gateway NGINX Ingress        │
-                   │  /appointments    /doctors    │
-                   └──────┬───────────────┬────────┘
-                          │               │
-                          ▼               ▼
-              appointment-service ──REST──► doctor-service ──► PostgreSQL
-                   (port 8080)   vérifie que   (port 8081)     (port 5432)
-                                 le médecin
-                                  existe
+                           Client (navigateur, curl)
+                                     │
+                                     ▼
+                ┌──────────────────────────────────────────────┐
+                │            Gateway NGINX Ingress              │
+                │  /appointments      /doctors    /notifications│
+                └──────┬───────────────────┬──────────────┬─────┘
+                       │                   │              │
+                       ▼                   ▼              │
+           appointment-service ──REST──► doctor-service ──► PostgreSQL
+               (port 8080)   vérifie que   (port 8081)     (port 5432)
+                    │        le médecin                   │
+                    │          existe                     │
+                    │ publie les événements               │
+                    ▼                                     ▼
+                  Redis ─────── lecture ──────► notification-service
+               (port 6379)     (consumer group)      (port 8082)
+       stream « appointment-events »
 ```
 
 | Microservice | Rôle | Statut |
 |---|---|---|
 | `appointment-service` | Création, consultation et annulation des rendez-vous. Vérifie l'existence du médecin auprès de `doctor-service` | ✅ Fait |
 | `doctor-service` | Gestion des médecins et de leurs spécialités, stockés dans PostgreSQL | ✅ Fait |
-| `notification-service` | Réception des événements de rendez-vous via Redis et simulation des notifications | ⏳ En cours |
+| `notification-service` | Réception des événements de rendez-vous via Redis et simulation des notifications | ✅ Fait |
 | `patient-service` | Gestion des patients | ⏳ Prévu |
 
 ### Communication entre les services
@@ -39,7 +44,9 @@ L'objectif principal est de mettre en œuvre une architecture microservices comp
   - médecin existant : rendez-vous créé (201), nom du médecin récupéré automatiquement ;
   - médecin inexistant : 400 ;
   - `doctor-service` indisponible : 503.
-- **Événements (asynchrone, en cours)** : `appointment-service` publiera les événements « rendez-vous créé » et « rendez-vous annulé » dans Redis, lus par `notification-service`.
+- **Événements (asynchrone)** : à chaque création ou annulation, `appointment-service` publie un événement (`APPOINTMENT_CREATED` ou `APPOINTMENT_CANCELLED`) dans le stream Redis `appointment-events`, sans attendre de réponse. `notification-service` lit ces événements via le consumer group `notification-group` et génère la notification correspondante.
+  - si `notification-service` est arrêté, les rendez-vous sont quand même créés : les événements restent dans Redis et sont traités à son redémarrage ;
+  - si Redis est indisponible, le rendez-vous est quand même créé, seul l'événement est perdu.
 
 ## Technologies utilisées
 
@@ -53,9 +60,10 @@ L'objectif principal est de mettre en œuvre une architecture microservices comp
 - **Docker Compose** : base PostgreSQL pour le développement local
 - **Kubernetes / Minikube** : Deployments, Services, PersistentVolumeClaim, Secret
 - **NGINX Ingress** : gateway et routage des requêtes
+- **Redis (Streams)** : liste d'événements entre `appointment-service` et `notification-service` (Spring Data Redis)
 - **GitHub** : code source, branches de fonctionnalités et Pull Requests
 
-En cours ou prévu : Redis (événements), sécurité du cluster (RBAC, Keycloak), front-end.
+En cours ou prévu : sécurité du cluster (RBAC, sécurisation du registre, mTLS), front-end.
 
 ## Structure du dépôt
 
@@ -63,10 +71,12 @@ En cours ou prévu : Redis (événements), sécurité du cluster (RBAC, Keycloak
 MediPlan-Microservices/
 ├── appointment-service/        # Code, build.gradle, Dockerfile
 ├── doctor-service/             # Code, build.gradle, Dockerfile
+├── notification-service/       # Code, build.gradle, Dockerfile
 ├── kubernetes/
 │   ├── deployments/            # Deployments des microservices
 │   ├── services/               # Services Kubernetes des microservices
 │   ├── postgres/               # Deployment, Service et volume de PostgreSQL
+│   ├── redis/                  # Deployment et Service de Redis
 │   └── ingress-nginx.yaml      # Gateway NGINX Ingress
 ├── docker-compose.yml          # PostgreSQL en local
 ├── .env.example                # Modèle de configuration locale
@@ -79,8 +89,9 @@ Chaque microservice possède son propre code source, son fichier Gradle et son D
 
 | Service | Image |
 |---|---|
-| `appointment-service` | `diall151/appointment-service:1.1` |
+| `appointment-service` | `diall151/appointment-service:1.2` |
 | `doctor-service` | `mamita21/mediplan-doctor:2.1` |
+| `notification-service` | `diall151/notification-service:1.0` |
 
 ## Lancer le projet sur Minikube
 
@@ -97,10 +108,11 @@ Créer le Secret du mot de passe PostgreSQL. Il n'est pas versionné dans le dé
 kubectl create secret generic postgres-secret --from-literal=password=<mot_de_passe>
 ```
 
-Déployer PostgreSQL, puis les microservices et la gateway :
+Déployer PostgreSQL et Redis, puis les microservices et la gateway :
 
 ```bash
 kubectl apply -f kubernetes/postgres/
+kubectl apply -f kubernetes/redis/
 kubectl apply -f kubernetes/deployments/
 kubectl apply -f kubernetes/services/
 kubectl apply -f kubernetes/ingress-nginx.yaml
@@ -117,6 +129,9 @@ L'application est alors accessible sur :
 
 - http://127.0.0.1/doctors
 - http://127.0.0.1/appointments
+- http://127.0.0.1/notifications
+
+`minikube tunnel` est à relancer après chaque `minikube start`.
 
 ## API
 
@@ -151,6 +166,25 @@ curl -X POST http://127.0.0.1/appointments -H "Content-Type: application/json" \
   -d '{"patientName":"Fatou Sow","doctorId":1,"dateTime":"2026-12-05T10:00"}'
 ```
 
+### notification-service
+
+| Méthode | Route | Description |
+|---|---|---|
+| GET | `/notifications` | Liste des notifications générées à partir des événements Redis |
+
+Événements publiés dans le stream `appointment-events` :
+
+| Type | Déclencheur | Champs |
+|---|---|---|
+| `APPOINTMENT_CREATED` | Création d'un rendez-vous | `appointmentId`, `patientName`, `doctorName`, `dateTime`, `occurredAt` |
+| `APPOINTMENT_CANCELLED` | Annulation d'un rendez-vous | `appointmentId`, `patientName`, `doctorName`, `dateTime`, `occurredAt` |
+
+Pour consulter les événements directement dans Redis :
+
+```bash
+kubectl exec -it deploy/redis -- redis-cli XRANGE appointment-events - +
+```
+
 ## Feuille de route
 
 - [x] Premier microservice REST (`appointment-service`)
@@ -161,9 +195,9 @@ curl -X POST http://127.0.0.1/appointments -H "Content-Type: application/json" \
 - [x] Gateway NGINX Ingress
 - [x] Communication REST entre `appointment-service` et `doctor-service`
 - [x] PostgreSQL pour `doctor-service`, en local et dans Kubernetes
-- [ ] Événements avec Redis et `notification-service`
+- [x] Événements avec Redis et `notification-service`
 - [ ] `patient-service`
-- [ ] Sécurisation du cluster (RBAC, Keycloak, mTLS)
+- [ ] Sécurisation du cluster (RBAC, sécurisation du registre, mTLS)
 - [ ] Front-end
 - [ ] Options : gRPC, déploiement cloud
 

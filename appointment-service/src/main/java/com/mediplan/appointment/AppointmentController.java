@@ -23,9 +23,11 @@ public class AppointmentController {
     private final Map<Long, Appointment> appointments = new ConcurrentSkipListMap<>();
     private final AtomicLong idCounter = new AtomicLong();
     private final DoctorClient doctorClient;
+    private final AppointmentEventPublisher eventPublisher;
 
-    public AppointmentController(DoctorClient doctorClient) {
+    public AppointmentController(DoctorClient doctorClient, AppointmentEventPublisher eventPublisher) {
         this.doctorClient = doctorClient;
+        this.eventPublisher = eventPublisher;
     }
 
     @GetMapping("/")
@@ -71,6 +73,10 @@ public class AppointmentController {
         Appointment saved = new Appointment(idCounter.incrementAndGet(),
                 request.patientName(), request.doctorId(), doctor.get().nom(), request.dateTime());
         appointments.put(saved.id(), saved);
+
+        // Événement asynchrone (Redis) : on n'attend pas notification-service
+        eventPublisher.publish("APPOINTMENT_CREATED", saved);
+        
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 

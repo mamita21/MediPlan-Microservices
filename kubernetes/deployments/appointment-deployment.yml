@@ -16,10 +16,12 @@ spec:
     spec:
       containers:
         - name: appointment-service
-          image: diall151/appointment-service:1.1
+          image: diall151/appointment-service:1.2
           ports:
             - containerPort: 8080
           env:
             - name: DOCTOR_SERVICE_URL
               value: "http://doctor-service:8081"
+            - name: REDIS_HOST
+              value: "redis-service"
               
